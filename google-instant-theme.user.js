@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google Instant Theme
 // @namespace    google-instant-theme
-// @version      1.0.0
+// @version      1.0.2
 // @description  Switches Google Search between light and dark the moment the device theme changes, without a reload. Desktop and mobile.
 // @match        https://www.google.com/*
 // @include      /^https:\/\/www\.google\.(com?\.)?[a-z]{2}\//
@@ -17,6 +17,10 @@
  * On a theme change this script sends that report itself, fetches the same URL in the other
  * theme and patches the differences into the live page. Each patch stores both values, so
  * switching again needs no page fetch.
+ *
+ * A results page that arrives in the wrong theme is reloaded once instead. AI Overviews are
+ * generated per request and streamed in later, so a second copy of the page has no counterpart
+ * for their styles.
  */
 (() => {
   'use strict';
@@ -313,6 +317,43 @@
     'img,video,iframe,canvas,[style*="background-image"]{filter:invert(1) hue-rotate(180deg)}',
   ].join('');
 
+  // ---- results pages served in the wrong theme ----
+
+  const RELOADED = STORE + '-reloaded'; // sessionStorage: theme this tab was last reloaded for
+  let reloading = false;
+  let reloadCheckedEarly = false;
+
+  // Returns true if the page is about to be replaced. Reloads at most once per page load: if the
+  // theme is still wrong afterwards, sync() patches the page or records that Google refused.
+  const reloadInWantedTheme = () => {
+    if (reloading) return true;
+    // Reloading an AI Mode conversation would run its prompt again.
+    if (location.pathname !== '/search' || new URLSearchParams(location.search).get('udm') === '50') return false;
+    // Interstitials and the basic page have none of Google's colour variables.
+    if (!Object.keys(rootVars(document)).length) return false;
+    const theme = wantedTheme();
+    try {
+      const reloadedFor = sessionStorage.getItem(RELOADED);
+      sessionStorage.removeItem(RELOADED);
+      if (markedTheme(document) === theme || reloadedFor === theme || load().refused === theme) return false;
+      sessionStorage.setItem(RELOADED, theme);
+      if (sessionStorage.getItem(RELOADED) !== theme) return false;
+    } catch { return false; } // without storage a reload loop could not be prevented
+    reloading = true;
+    ownStyle('reload', 'html{background:' + (theme === 'dark' ? '#22242a' : '#fff') + '!important}body{opacity:0!important}');
+    Promise.race([reportTheme(theme), new Promise(resolve => setTimeout(resolve, 2000))])
+      .then(() => location.reload());
+    return true;
+  };
+
+  // The theme is known as soon as <body> opens, long before the results have arrived.
+  const watchForBody = () => new MutationObserver((_, observer) => {
+    if (!document.body) return;
+    observer.disconnect();
+    reloadCheckedEarly = Object.keys(rootVars(document)).length > 0;
+    if (reloadCheckedEarly) reloadInWantedTheme();
+  }).observe(document, { childList: true, subtree: true });
+
   // ---- switching ----
 
   let served; // theme the server rendered this page in
@@ -368,6 +409,7 @@
   };
 
   const init = () => {
+    if (reloading || (!reloadCheckedEarly && reloadInWantedTheme())) return;
     for (const el of document.body.querySelectorAll('[class]')) servedClasses.set(el, el.getAttribute('class'));
     const vars = rootVars(document);
     basic = Object.keys(vars).length === 0;
@@ -379,6 +421,8 @@
   media.addEventListener('change', () => sync());
   document.addEventListener('visibilitychange', () => sync());
   addEventListener('pageshow', () => sync());
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  if (document.readyState === 'loading') {
+    watchForBody();
+    document.addEventListener('DOMContentLoaded', init);
+  } else init();
 })();
