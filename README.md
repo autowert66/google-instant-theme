@@ -29,6 +29,7 @@ Switch your system between light and dark while a Google Search tab is open. The
 - Runs on the Google Search homepage, search results, and image search, on www.google.* domains.
 - The first switch on a page fetches the same page in the other theme from Google. Later switches on that page reuse what was fetched, so they need no page fetch.
 - A tab in the background switches when you bring it to the front.
+- If Google serves a results page in the wrong theme, for example on the first search in a private window, the script reloads that page once as soon as it starts loading. AI Overviews cannot be recoloured reliably in place.
 - Firefox for Android serves a basic Google page with no dark theme. On those pages the script inverts the colours instead, and inverts images back.
 
 ## Remove it
